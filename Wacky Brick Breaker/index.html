@@ -1,0 +1,781 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Wacky Brick Breaker</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            background-color: #1a1a2e;
+            overflow: hidden;
+            font-family: 'Comic Sans MS', 'Chalkboard SE', sans-serif; /* Goofy font */
+            touch-action: none;
+        }
+
+        #gameContainer {
+            position: relative;
+            width: 100vw;
+            height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            overflow: hidden;
+        }
+
+        canvas {
+            box-shadow: 0 0 30px rgba(255, 0, 255, 0.3);
+            background: radial-gradient(circle at center, #2a2a4e 0%, #000000 100%);
+            max-width: 100%;
+            max-height: 100%;
+        }
+
+        #ui-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+        }
+
+        .hud {
+            padding: 20px;
+            display: flex;
+            justify-content: space-between;
+            color: #fff;
+            font-size: 28px;
+            text-shadow: 2px 2px 0px #ff00ff;
+            font-weight: bold;
+        }
+
+        #startScreen, #gameOverScreen {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(255, 255, 255, 0.95);
+            padding: 40px;
+            border-radius: 25px;
+            text-align: center;
+            border: 5px solid #ff00ff;
+            box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5);
+            pointer-events: auto;
+            z-index: 10;
+            min-width: 300px;
+        }
+
+        h1 {
+            color: #333;
+            margin: 0 0 10px 0;
+            font-size: 2.5rem;
+            transform: rotate(-2deg);
+        }
+
+        p {
+            color: #555;
+            margin-bottom: 25px;
+            font-size: 1.1rem;
+        }
+
+        button {
+            background: #ff00ff;
+            color: white;
+            border: none;
+            padding: 15px 40px;
+            font-size: 1.5rem;
+            cursor: pointer;
+            border-radius: 50px;
+            font-weight: bold;
+            font-family: inherit;
+            transition: transform 0.1s;
+            box-shadow: 0 5px 0 #cc00cc;
+        }
+
+        button:active {
+            transform: translateY(5px);
+            box-shadow: none;
+        }
+
+        .hidden {
+            display: none !important;
+        }
+
+        #mobile-controls {
+            position: absolute;
+            bottom: 20px;
+            width: 100%;
+            text-align: center;
+            color: rgba(255, 255, 255, 0.5);
+            font-size: 16px;
+            pointer-events: none;
+            display: none;
+        }
+
+        @media (max-width: 768px) {
+            #mobile-controls { display: block; }
+            h1 { font-size: 2rem; }
+            .hud { font-size: 20px; padding: 15px; }
+        }
+    </style>
+</head>
+<body>
+
+<div id="gameContainer">
+    <canvas id="gameCanvas"></canvas>
+    
+    <div id="ui-layer">
+        <div class="hud">
+            <div id="scoreDisplay">Score: 0</div>
+            <div id="livesDisplay">Lives: ❤️❤️❤️</div>
+        </div>
+        <div id="mobile-controls">☝️ Drag to Move • 👆 Tap to Launch</div>
+    </div>
+
+    <div id="startScreen">
+        <h1>🤪 Wacky Breaker</h1>
+        <p>Catch power-ups!<br>Avoid the tiny paddle!<br>Don't drop the face!</p>
+        <button id="startBtn">Let's Go!</button>
+    </div>
+
+    <div id="gameOverScreen" class="hidden">
+        <h1 id="goTitle">Oof! 😵</h1>
+        <p id="goScore">Score: 0</p>
+        <p id="goComment">Better luck next time!</p>
+        <button id="restartBtn">Try Again</button>
+    </div>
+</div>
+
+<script>
+/**
+ * Game Configuration & State
+ */
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+
+let gameRunning = false;
+let animationId;
+let score = 0;
+let lives = 3;
+let level = 1;
+let shakeAmount = 0;
+
+// Audio Context
+const AudioContext = window.AudioContext || window.webkitAudioContext;
+let audioCtx;
+
+function initAudio() {
+    if (!audioCtx) {
+        audioCtx = new AudioContext();
+    }
+    if (audioCtx.state === 'suspended') {
+        audioCtx.resume();
+    }
+}
+
+// Funny Synthesized Sounds
+function playSound(type) {
+    if (!audioCtx) return;
+    const osc = audioCtx.createOscillator();
+    const gainNode = audioCtx.createGain();
+    const now = audioCtx.currentTime;
+
+    osc.connect(gainNode);
+    gainNode.connect(audioCtx.destination);
+
+    if (type === 'paddle') {
+        // "Boing" sound
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(200, now);
+        osc.frequency.linearRampToValueAtTime(400, now + 0.1);
+        osc.frequency.linearRampToValueAtTime(150, now + 0.3);
+        gainNode.gain.setValueAtTime(0.3, now);
+        gainNode.gain.linearRampToValueAtTime(0, now + 0.3);
+        osc.start(now);
+        osc.stop(now + 0.3);
+    } else if (type === 'brick') {
+        // High pitched "Pop" or "Bonk"
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(400 + Math.random() * 200, now);
+        osc.frequency.exponentialRampToValueAtTime(800, now + 0.1);
+        gainNode.gain.setValueAtTime(0.1, now);
+        gainNode.gain.exponentialRampToValueAtTime(0.01, now + 0.1);
+        osc.start(now);
+        osc.stop(now + 0.1);
+    } else if (type === 'wall') {
+        // "Tink"
+        osc.type = 'square';
+        osc.frequency.setValueAtTime(800, now);
+        gainNode.gain.setValueAtTime(0.05, now);
+        gainNode.gain.exponentialRampToValueAtTime(0.01, now + 0.05);
+        osc.start(now);
+        osc.stop(now + 0.05);
+    } else if (type === 'lose') {
+        // Cartoon "Womp Womp"
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(300, now);
+        osc.frequency.linearRampToValueAtTime(200, now + 0.3);
+        osc.frequency.setValueAtTime(200, now + 0.3);
+        osc.frequency.linearRampToValueAtTime(100, now + 0.8);
+        gainNode.gain.setValueAtTime(0.2, now);
+        gainNode.gain.linearRampToValueAtTime(0, now + 0.8);
+        osc.start(now);
+        osc.stop(now + 0.8);
+    } else if (type === 'powerup') {
+        // "Ding ding!"
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(600, now);
+        osc.frequency.setValueAtTime(800, now + 0.1);
+        gainNode.gain.setValueAtTime(0.1, now);
+        gainNode.gain.linearRampToValueAtTime(0, now + 0.3);
+        osc.start(now);
+        osc.stop(now + 0.3);
+    }
+}
+
+/**
+ * Game Objects
+ */
+const ball = {
+    x: 0,
+    y: 0,
+    dx: 0,
+    dy: 0,
+    radius: 12, // Slightly larger for emoji visibility
+    speed: 6,
+    active: false,
+    face: '😐', // Initial face
+    rotation: 0,
+    spin: 0
+};
+
+const paddle = {
+    x: 0,
+    y: 0,
+    width: 120,
+    height: 20,
+    color: '#ff00ff',
+    baseWidth: 120
+};
+
+let bricks = [];
+let particles = [];
+let floaters = []; // Floating text
+let powerups = []; // Falling items
+
+const brickConfig = {
+    rowCount: 5,
+    colCount: 8,
+    padding: 10,
+    offsetTop: 80,
+    offsetLeft: 35,
+    height: 30,
+    colors: ['#FF595E', '#FFCA3A', '#8AC926', '#1982C4', '#6A4C93']
+};
+
+/**
+ * Responsive Canvas
+ */
+function resize() {
+    canvas.width = window.innerWidth;
+    canvas.height = window.innerHeight;
+    if(typeof paddle !== 'undefined') {
+        paddle.y = canvas.height - 50;
+        paddle.x = canvas.width / 2 - paddle.width / 2;
+    }
+}
+window.addEventListener('resize', resize);
+resize();
+
+/**
+ * Helpers
+ */
+function randomFace() {
+    const faces = ['🤪', '😆', '😎', '😯', '😬', '🤩'];
+    return faces[Math.floor(Math.random() * faces.length)];
+}
+
+function addFloatingText(x, y, text) {
+    floaters.push({
+        x: x,
+        y: y,
+        text: text,
+        life: 1.0,
+        dy: -1
+    });
+}
+
+function spawnPowerup(x, y) {
+    // 20% chance to drop a powerup
+    if (Math.random() > 0.8) {
+        const types = [
+            { icon: '💪', effect: 'big', color: '#0f0' },
+            { icon: '👶', effect: 'tiny', color: '#f00' },
+            { icon: '🐢', effect: 'slow', color: '#00f' },
+            { icon: '🔥', effect: 'fast', color: '#fa0' }
+        ];
+        const type = types[Math.floor(Math.random() * types.length)];
+        powerups.push({
+            x: x,
+            y: y,
+            icon: type.icon,
+            effect: type.effect,
+            dy: 3,
+            w: 30,
+            h: 30
+        });
+    }
+}
+
+/**
+ * Core Logic
+ */
+
+function initLevel() {
+    const minBrickWidth = 60;
+    const availableWidth = canvas.width - (2 * brickConfig.offsetLeft);
+    brickConfig.colCount = Math.floor(availableWidth / (minBrickWidth + brickConfig.padding));
+    
+    const totalBrickWidth = (brickConfig.colCount * minBrickWidth) + ((brickConfig.colCount - 1) * brickConfig.padding);
+    const startX = (canvas.width - totalBrickWidth) / 2;
+    
+    bricks = [];
+    for(let c = 0; c < brickConfig.colCount; c++) {
+        for(let r = 0; r < brickConfig.rowCount; r++) {
+            const brickX = startX + (c * (minBrickWidth + brickConfig.padding));
+            const brickY = brickConfig.offsetTop + (r * (brickConfig.height + brickConfig.padding));
+            bricks.push({
+                x: brickX,
+                y: brickY,
+                w: minBrickWidth,
+                h: brickConfig.height,
+                status: 1,
+                color: brickConfig.colors[r % brickConfig.colors.length]
+            });
+        }
+    }
+}
+
+function resetBall() {
+    ball.active = false;
+    ball.x = paddle.x + paddle.width / 2;
+    ball.y = paddle.y - ball.radius - 5;
+    ball.dx = 0;
+    ball.dy = 0;
+    ball.face = '😐';
+    ball.rotation = 0;
+    ball.spin = 0;
+    paddle.width = paddle.baseWidth; // Reset paddle size on life loss
+    paddle.color = '#ff00ff';
+}
+
+function launchBall() {
+    if (ball.active) return;
+    initAudio();
+    ball.active = true;
+    ball.dx = (Math.random() * 4 - 2); 
+    ball.dy = -ball.speed;
+    ball.face = '😮';
+    ball.spin = 0.1;
+}
+
+function createConfetti(x, y, color) {
+    for (let i = 0; i < 10; i++) {
+        particles.push({
+            x: x,
+            y: y,
+            dx: (Math.random() - 0.5) * 10,
+            dy: (Math.random() - 0.5) * 10,
+            radius: Math.random() * 4 + 2,
+            life: 1.0,
+            color: color,
+            rotation: Math.random() * Math.PI,
+            spin: (Math.random() - 0.5) * 0.2
+        });
+    }
+}
+
+function updateEntities() {
+    // Particles
+    for (let i = particles.length - 1; i >= 0; i--) {
+        let p = particles[i];
+        p.x += p.dx;
+        p.y += p.dy;
+        p.life -= 0.02;
+        p.dy += 0.2; // Gravity
+        p.rotation += p.spin;
+        if (p.life <= 0) particles.splice(i, 1);
+    }
+
+    // Floating Text
+    for (let i = floaters.length - 1; i >= 0; i--) {
+        let f = floaters[i];
+        f.y += f.dy;
+        f.life -= 0.015;
+        if (f.life <= 0) floaters.splice(i, 1);
+    }
+
+    // Powerups
+    for (let i = powerups.length - 1; i >= 0; i--) {
+        let p = powerups[i];
+        p.y += p.dy;
+        
+        // Collision with paddle
+        if (p.y + p.h > paddle.y && 
+            p.x + p.w > paddle.x && 
+            p.x < paddle.x + paddle.width &&
+            p.y < paddle.y + paddle.height) {
+            
+            // Apply effect
+            playSound('powerup');
+            addFloatingText(paddle.x + paddle.width/2, paddle.y - 30, p.icon + " GOT IT!");
+            
+            if (p.effect === 'big') {
+                paddle.width = Math.min(canvas.width, paddle.baseWidth * 1.5);
+                paddle.color = '#00ff00';
+            } else if (p.effect === 'tiny') {
+                paddle.width = paddle.baseWidth * 0.5;
+                paddle.color = '#ff0000';
+                addFloatingText(paddle.x, paddle.y - 60, "Uh oh...");
+            } else if (p.effect === 'slow') {
+                if(ball.active) {
+                    ball.dx *= 0.7;
+                    ball.dy *= 0.7;
+                    ball.face = '😴';
+                }
+            } else if (p.effect === 'fast') {
+                if(ball.active) {
+                    ball.dx *= 1.4;
+                    ball.dy *= 1.4;
+                    ball.face = '😱';
+                }
+            }
+            
+            powerups.splice(i, 1);
+        } else if (p.y > canvas.height) {
+            powerups.splice(i, 1);
+        }
+    }
+}
+
+function drawEverything() {
+    // Screen Shake
+    ctx.save();
+    if (shakeAmount > 0) {
+        const dx = (Math.random() - 0.5) * shakeAmount;
+        const dy = (Math.random() - 0.5) * shakeAmount;
+        ctx.translate(dx, dy);
+        shakeAmount *= 0.9;
+        if (shakeAmount < 0.5) shakeAmount = 0;
+    }
+
+    // Clear
+    ctx.fillStyle = '#1a1a2e';
+    ctx.fillRect(0, 0, canvas.width, canvas.height); // Reset transform clears logic issue if rect is full
+    // But since we translated, we need to clear a bit more to be safe or restore first
+    // Actually simpler: Just fill rect -50, -50 to width+100 etc.
+    ctx.fillRect(-50, -50, canvas.width + 100, canvas.height + 100);
+
+
+    // Bricks
+    bricks.forEach(b => {
+        if (b.status === 1) {
+            ctx.fillStyle = b.color;
+            ctx.shadowColor = b.color;
+            ctx.shadowBlur = 10;
+            ctx.beginPath();
+            ctx.roundRect(b.x, b.y, b.w, b.h, 8);
+            ctx.fill();
+            ctx.shadowBlur = 0;
+            
+            // "Shine"
+            ctx.fillStyle = 'rgba(255,255,255,0.2)';
+            ctx.beginPath();
+            ctx.roundRect(b.x, b.y, b.w, b.h/2, 8);
+            ctx.fill();
+        }
+    });
+
+    // Paddle
+    ctx.fillStyle = paddle.color;
+    ctx.shadowColor = paddle.color;
+    ctx.shadowBlur = 15;
+    ctx.beginPath();
+    ctx.roundRect(paddle.x, paddle.y, paddle.width, paddle.height, 10);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    
+    // Paddle Eyes (makes it look like a character)
+    ctx.fillStyle = 'white';
+    ctx.beginPath();
+    ctx.arc(paddle.x + paddle.width/2 - 15, paddle.y + 10, 5, 0, Math.PI*2);
+    ctx.arc(paddle.x + paddle.width/2 + 15, paddle.y + 10, 5, 0, Math.PI*2);
+    ctx.fill();
+
+    // Powerups
+    ctx.font = '24px Arial';
+    ctx.textAlign = 'center';
+    powerups.forEach(p => {
+        ctx.fillText(p.icon, p.x + p.w/2, p.y + p.h/2);
+    });
+
+    // Ball (Emoji)
+    ctx.save();
+    ctx.translate(ball.x, ball.y);
+    ctx.rotate(ball.rotation);
+    ctx.font = '26px Arial';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.shadowBlur = 10;
+    ctx.shadowColor = 'white';
+    ctx.fillText(ball.face, 0, 0); // Center at 0,0 relative to translate
+    ctx.shadowBlur = 0;
+    ctx.restore();
+
+    // Particles (Confetti)
+    particles.forEach(p => {
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.rotation);
+        ctx.fillStyle = p.color;
+        ctx.globalAlpha = p.life;
+        ctx.fillRect(-p.radius, -p.radius, p.radius*2, p.radius*2);
+        ctx.restore();
+    });
+    ctx.globalAlpha = 1.0;
+
+    // Floating Text
+    ctx.font = 'bold 20px Comic Sans MS';
+    ctx.textAlign = 'center';
+    floaters.forEach(f => {
+        ctx.fillStyle = `rgba(255, 255, 255, ${f.life})`;
+        ctx.strokeStyle = `rgba(0, 0, 0, ${f.life})`;
+        ctx.lineWidth = 3;
+        ctx.strokeText(f.text, f.x, f.y);
+        ctx.fillText(f.text, f.x, f.y);
+    });
+
+    ctx.restore(); // Restore shake
+}
+
+function collisionDetection() {
+    let activeBricks = 0;
+    bricks.forEach(b => {
+        if (b.status === 1) {
+            activeBricks++;
+            if (ball.x > b.x && ball.x < b.x + b.w && ball.y > b.y && ball.y < b.y + b.h) {
+                ball.dy = -ball.dy;
+                b.status = 0;
+                score += 10;
+                document.getElementById('scoreDisplay').innerText = `Score: ${score}`;
+                
+                // Fun stuff
+                createConfetti(b.x + b.w/2, b.y + b.h/2, b.color);
+                playSound('brick');
+                spawnPowerup(b.x + b.w/2, b.y);
+                
+                ball.face = randomFace();
+                
+                const comments = ["BONK!", "POW!", "WHAM!", "BAM!", "CRASH!"];
+                addFloatingText(b.x + b.w/2, b.y, comments[Math.floor(Math.random()*comments.length)]);
+                
+                // Speed up slightly
+                if(ball.speed < 12) {
+                     ball.speed += 0.1;
+                }
+            }
+        }
+    });
+
+    if (activeBricks === 0) {
+        levelUp();
+    }
+}
+
+function levelUp() {
+    level++;
+    ball.active = false;
+    ball.speed += 1;
+    resetBall();
+    initLevel();
+    addFloatingText(canvas.width/2, canvas.height/2, "LEVEL UP! FASTER!");
+}
+
+function update() {
+    if (!gameRunning) return;
+
+    if (ball.active) {
+        ball.x += ball.dx;
+        ball.y += ball.dy;
+        ball.rotation += ball.spin;
+
+        // Wall collisions
+        if (ball.x + ball.radius > canvas.width || ball.x - ball.radius < 0) {
+            ball.dx = -ball.dx;
+            playSound('wall');
+            ball.face = '😵‍💫';
+            ball.spin = -ball.spin;
+        }
+        if (ball.y - ball.radius < 0) {
+            ball.dy = -ball.dy;
+            playSound('wall');
+            ball.face = '🤕';
+        }
+        
+        // Paddle collision
+        if (ball.y + 15 > paddle.y && 
+            ball.y - 15 < paddle.y + paddle.height &&
+            ball.x > paddle.x && 
+            ball.x < paddle.x + paddle.width) {
+                
+            let hitPoint = ball.x - (paddle.x + paddle.width / 2);
+            hitPoint = hitPoint / (paddle.width / 2);
+            let angle = hitPoint * (Math.PI / 3);
+            
+            ball.dx = ball.speed * Math.sin(angle);
+            ball.dy = -ball.speed * Math.cos(angle);
+            ball.y = paddle.y - 15; // Unstuck
+            
+            playSound('paddle');
+            ball.face = '😆';
+            ball.spin = hitPoint * 0.5;
+            
+            // Squash stretch effect visually? Maybe too complex for now.
+            createConfetti(ball.x, paddle.y, '#ff00ff');
+        }
+
+        // Floor collision
+        if (ball.y - ball.radius > canvas.height) {
+            lives--;
+            let lifeStr = "";
+            for(let i=0; i<lives; i++) lifeStr += "❤️";
+            for(let i=lives; i<3; i++) lifeStr += "💀";
+            document.getElementById('livesDisplay').innerText = `Lives: ${lifeStr}`;
+            
+            playSound('lose');
+            shakeAmount = 20; // SHAKE!
+            addFloatingText(canvas.width/2, canvas.height/2, "WOMP WOMP!");
+            
+            if (lives <= 0) {
+                gameOver();
+            } else {
+                resetBall();
+            }
+        }
+    } else {
+        ball.x = paddle.x + paddle.width / 2;
+        ball.y = paddle.y - 15;
+    }
+
+    collisionDetection();
+    updateEntities();
+}
+
+function draw() {
+    drawEverything();
+    if (gameRunning) {
+        update();
+        animationId = requestAnimationFrame(draw);
+    }
+}
+
+function startGame() {
+    document.getElementById('startScreen').classList.add('hidden');
+    document.getElementById('gameOverScreen').classList.add('hidden');
+    
+    score = 0;
+    lives = 3;
+    level = 1;
+    ball.speed = 6;
+    
+    document.getElementById('scoreDisplay').innerText = 'Score: 0';
+    document.getElementById('livesDisplay').innerText = 'Lives: ❤️❤️❤️';
+    
+    resize();
+    initLevel();
+    resetBall();
+    
+    gameRunning = true;
+    draw();
+}
+
+function gameOver() {
+    gameRunning = false;
+    cancelAnimationFrame(animationId);
+    document.getElementById('gameOverScreen').classList.remove('hidden');
+    document.getElementById('goScore').innerText = `Score: ${score}`;
+    
+    const comments = ["You tried! 🤷‍♂️", "Not bad! 👍", "Is that it? 🤨", "Are you playing with your eyes closed? 😑"];
+    document.getElementById('goComment').innerText = comments[Math.floor(Math.random() * comments.length)];
+}
+
+// Controls
+document.addEventListener('mousemove', (e) => {
+    const relativeX = e.clientX - canvas.offsetLeft;
+    if (relativeX > 0 && relativeX < canvas.width) {
+        paddle.x = relativeX - paddle.width / 2;
+        if (paddle.x < 0) paddle.x = 0;
+        if (paddle.x + paddle.width > canvas.width) paddle.x = canvas.width - paddle.width;
+    }
+});
+
+document.addEventListener('click', () => {
+    if(gameRunning) launchBall();
+});
+
+canvas.addEventListener('touchmove', (e) => {
+    e.preventDefault();
+    const touch = e.touches[0];
+    const relativeX = touch.clientX - canvas.offsetLeft;
+    if (relativeX > 0 && relativeX < canvas.width) {
+        paddle.x = relativeX - paddle.width / 2;
+        if (paddle.x < 0) paddle.x = 0;
+        if (paddle.x + paddle.width > canvas.width) paddle.x = canvas.width - paddle.width;
+    }
+}, { passive: false });
+
+canvas.addEventListener('touchstart', (e) => {
+    if(gameRunning && !ball.active) launchBall();
+});
+
+document.addEventListener('keydown', (e) => {
+    if (e.key === 'Right' || e.key === 'ArrowRight') {
+        paddle.x += 40;
+        if (paddle.x + paddle.width > canvas.width) paddle.x = canvas.width - paddle.width;
+    } else if (e.key === 'Left' || e.key === 'ArrowLeft') {
+        paddle.x -= 40;
+        if (paddle.x < 0) paddle.x = 0;
+    } else if (e.key === ' ' || e.key === 'Spacebar') {
+        launchBall();
+    }
+});
+
+document.getElementById('startBtn').addEventListener('click', () => {
+    initAudio();
+    startGame();
+});
+
+document.getElementById('restartBtn').addEventListener('click', startGame);
+
+// Polyfill
+if (!CanvasRenderingContext2D.prototype.roundRect) {
+    CanvasRenderingContext2D.prototype.roundRect = function (x, y, w, h, r) {
+        if (w < 2 * r) r = w / 2;
+        if (h < 2 * r) r = h / 2;
+        this.beginPath();
+        this.moveTo(x + r, y);
+        this.arcTo(x + w, y, x + w, y + h, r);
+        this.arcTo(x + w, y + h, x, y + h, r);
+        this.arcTo(x, y + h, x, y, r);
+        this.arcTo(x, y, x + w, y, r);
+        this.closePath();
+        return this;
+    }
+}
+</script>
+</body>
+</html>
